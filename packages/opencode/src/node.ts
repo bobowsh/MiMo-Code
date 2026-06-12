@@ -1,3 +1,5 @@
+import "./server/bun-polyfill"
+
 export { Config } from "./config"
 export { Server } from "./server/server"
 export { bootstrap } from "./cli/bootstrap"
