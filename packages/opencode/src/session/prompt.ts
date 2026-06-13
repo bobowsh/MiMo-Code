@@ -59,6 +59,7 @@ import { AppFileSystem } from "@mimo-ai/shared/filesystem"
 import { Truncate } from "@/tool"
 import { decodeDataUrl } from "@/util/data-url"
 import { Process } from "@/util"
+import * as Bom from "@/util/bom"
 import { Cause, Effect, Exit, Layer, Option, Scope, Context } from "effect"
 import { EffectLogger } from "@/effect"
 import { InstanceState } from "@/effect"
@@ -1190,15 +1191,20 @@ NOTE: At any point in time through this workflow you should feel free to ask the
 
       const exit = yield* Effect.gen(function* () {
         const handle = yield* spawner.spawn(cmd)
-        yield* Stream.runForEach(Stream.decodeText(handle.all), (chunk) =>
-          Effect.sync(() => {
-            output += chunk
-            if (part.state.status === "running") {
-              part.state.metadata = { output, description: "" }
-              void run.fork(sessions.updatePart(part))
-            }
-          }),
+        const allBytes = yield* Stream.runCollect(handle.all)
+        const total = new Uint8Array(
+          allBytes.reduce((acc: number, chunk: Uint8Array) => acc + chunk.length, 0),
         )
+        let _offset = 0
+        for (const chunk of allBytes) {
+          total.set(chunk, _offset)
+          _offset += chunk.length
+        }
+        output = Bom.decodeWithEncoding(total)
+        if (part.state.status === "running") {
+          part.state.metadata = { output, description: "" }
+          void run.fork(sessions.updatePart(part))
+        }
         yield* handle.exitCode
       }).pipe(
         Effect.scoped,

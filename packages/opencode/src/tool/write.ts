@@ -14,6 +14,9 @@ import { Instance } from "../project/instance"
 import { SessionCwd } from "./session-cwd"
 import { trimDiff } from "./edit"
 import { assertWriteAllowed, askEditUnlessMemory } from "./external-directory"
+import { Config } from "@/config"
+import { ConfigEncoding } from "@/config/encoding"
+import * as Bom from "@/util/bom"
 
 const MAX_PROJECT_DIAGNOSTICS_FILES = 5
 
@@ -24,14 +27,16 @@ export const WriteTool = Tool.define(
     const fs = yield* AppFileSystem.Service
     const bus = yield* Bus.Service
     const format = yield* Format.Service
+    const config = yield* Config.Service
 
     return {
       description: DESCRIPTION,
       parameters: z.object({
         content: z.string().describe("The content to write to the file"),
         filePath: z.string().describe("The absolute path to the file to write (must be absolute, not relative)"),
+        encoding: z.string().describe("File encoding to use (e.g., 'gbk', 'utf-8'). If not specified, uses default encoding based on file extension or config").optional(),
       }),
-      execute: (params: { content: string; filePath: string }, ctx: Tool.Context) =>
+      execute: (params: { content: string; filePath: string; encoding?: string }, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const filepath = path.isAbsolute(params.filePath)
             ? params.filePath
@@ -39,15 +44,29 @@ export const WriteTool = Tool.define(
           yield* assertWriteAllowed(ctx, filepath)
 
           const exists = yield* fs.existsSafe(filepath)
-          const contentOld = exists ? yield* fs.readFileString(filepath) : ""
+          const source = exists
+            ? yield* Bom.readFileWithEncoding(fs, filepath)
+            : {
+                bom: false,
+                text: "",
+                encoding: ConfigEncoding.getFileEncoding(filepath, (yield* config.get()).fileEncoding),
+              }
+          const next = Bom.split(params.content)
+          const desiredBom = source.bom || next.bom
+          const desiredEncoding = Bom.normalizeEncoding(params.encoding ?? source.encoding)
+          const contentOld = source.text
+          const contentNew = next.text
 
-          const diff = trimDiff(createTwoFilesPatch(filepath, filepath, contentOld, params.content))
+          const diff = trimDiff(createTwoFilesPatch(filepath, filepath, contentOld, contentNew))
           yield* askEditUnlessMemory(ctx, filepath, {
             patterns: [path.relative(Instance.worktree, filepath)],
             diff,
           })
 
-          yield* fs.writeWithDirs(filepath, params.content)
+          yield* Bom.writeFileWithEncoding(fs, filepath, contentNew, {
+            encoding: desiredEncoding,
+            bom: desiredBom,
+          })
           yield* format.file(filepath)
           yield* bus.publish(File.Event.Edited, { file: filepath })
           yield* bus.publish(FileWatcher.Event.Updated, {
@@ -82,7 +101,16 @@ export const WriteTool = Tool.define(
             },
             output,
           }
-        }).pipe(Effect.orDie),
+        }).pipe(
+          Effect.catch((e) => {
+            if (!(e instanceof Bom.WriteEncodingError)) return Effect.die(e)
+            return Effect.succeed({
+              title: path.relative(params.filePath, ""),
+              output: `Failed to write file as ${e.encoding}: ${e.message}. Try changing the encoding parameter to 'utf-8' or check the file content.`,
+              metadata: { diagnostics: {}, filepath: params.filePath, exists: false },
+            })
+          }),
+        ),
     }
   }),
 )

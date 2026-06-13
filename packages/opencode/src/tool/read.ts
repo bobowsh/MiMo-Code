@@ -1,6 +1,6 @@
 import z from "zod"
 import { Effect, Option, Scope } from "effect"
-import { createReadStream } from "fs"
+import { createReadStream, readFileSync } from "fs"
 import * as path from "path"
 import { createInterface } from "readline"
 import * as Tool from "./tool"
@@ -12,6 +12,7 @@ import { assertExternalDirectoryEffect } from "./external-directory"
 import { SessionCwd } from "./session-cwd"
 import { Instruction } from "../session/instruction"
 import { isImageAttachment, isPdfAttachment, sniffAttachmentMime } from "@/util/media"
+import * as Bom from "@/util/bom"
 
 const DEFAULT_READ_LIMIT = 2000
 const MAX_LINE_LENGTH = 2000
@@ -24,6 +25,7 @@ const parameters = z.object({
   filePath: z.string().describe("The absolute path to the file or directory to read"),
   offset: z.coerce.number().describe("The line number to start reading from (1-indexed)").optional(),
   limit: z.coerce.number().describe("The maximum number of lines to read (defaults to 2000)").optional(),
+  encoding: z.string().describe("File encoding (e.g., 'gbk', 'utf-8', or 'auto'). If not specified, auto-detects from BOM/heuristics. Pass 'utf-8' to skip detection and use the streaming fast path").optional(),
 })
 
 export const ReadTool = Tool.define(
@@ -234,7 +236,7 @@ export const ReadTool = Tool.define(
       }
 
       const file = yield* Effect.promise(() =>
-        lines(filepath, { limit: params.limit ?? DEFAULT_READ_LIMIT, offset: params.offset ?? 1 }),
+        lines(filepath, { limit: params.limit ?? DEFAULT_READ_LIMIT, offset: params.offset ?? 1, encoding: params.encoding, sample }),
       )
       if (file.count < file.offset && !(file.count === 0 && file.offset === 1)) {
         return yield* Effect.fail(
@@ -282,46 +284,72 @@ export const ReadTool = Tool.define(
   }),
 )
 
-async function lines(filepath: string, opts: { limit: number; offset: number }) {
-  const stream = createReadStream(filepath, { encoding: "utf8" })
-  const rl = createInterface({
-    input: stream,
-    // Note: we use the crlfDelay option to recognize all instances of CR LF
-    // ('\r\n') in file as a single line break.
-    crlfDelay: Infinity,
-  })
+async function lines(filepath: string, opts: { limit: number; offset: number; encoding?: string; sample?: Uint8Array }) {
+  const explicit = opts.encoding
+  const isAuto = explicit === undefined || explicit.toLowerCase() === "auto"
+  const isExplicitUtf8 = !isAuto && explicit !== undefined && Bom.normalizeEncoding(explicit) === "utf8"
+  const useStreaming = isExplicitUtf8 || (isAuto && opts.sample !== undefined && Bom.looksLikeUtf8(opts.sample))
 
+  if (useStreaming) {
+    const stream = createReadStream(filepath, { encoding: "utf8" })
+    const rl = createInterface({
+      input: stream,
+      crlfDelay: Infinity,
+    })
+
+    const start = opts.offset - 1
+    const raw: string[] = []
+    let bytes = 0
+    let count = 0
+    let cut = false
+    let more = false
+    try {
+      for await (const text of rl) {
+        count += 1
+        if (count <= start) continue
+
+        if (raw.length >= opts.limit) {
+          more = true
+          continue
+        }
+
+        const line = text.length > MAX_LINE_LENGTH ? text.substring(0, MAX_LINE_LENGTH) + MAX_LINE_SUFFIX : text
+        const size = Buffer.byteLength(line, "utf-8") + (raw.length > 0 ? 1 : 0)
+        if (bytes + size > MAX_BYTES) {
+          cut = true
+          more = true
+          break
+        }
+
+        raw.push(line)
+        bytes += size
+      }
+    } finally {
+      rl.close()
+      stream.destroy()
+    }
+
+    return { raw, count, cut, more, offset: opts.offset }
+  }
+
+  const buffer = readFileSync(filepath)
+  const result = Bom.decodeWithEncoding(buffer)
+  if (result === "") return { raw: [], count: 0, cut: false, more: false, offset: opts.offset }
+  const all = result.split("\n")
   const start = opts.offset - 1
   const raw: string[] = []
   let bytes = 0
-  let count = 0
   let cut = false
-  let more = false
-  try {
-    for await (const text of rl) {
-      count += 1
-      if (count <= start) continue
-
-      if (raw.length >= opts.limit) {
-        more = true
-        continue
-      }
-
-      const line = text.length > MAX_LINE_LENGTH ? text.substring(0, MAX_LINE_LENGTH) + MAX_LINE_SUFFIX : text
-      const size = Buffer.byteLength(line, "utf-8") + (raw.length > 0 ? 1 : 0)
-      if (bytes + size > MAX_BYTES) {
-        cut = true
-        more = true
-        break
-      }
-
-      raw.push(line)
-      bytes += size
+  for (let i = start; i < all.length; i++) {
+    if (raw.length >= opts.limit) break
+    const line = all[i].length > MAX_LINE_LENGTH ? all[i].substring(0, MAX_LINE_LENGTH) + MAX_LINE_SUFFIX : all[i]
+    const size = Buffer.byteLength(line, "utf-8") + (raw.length > 0 ? 1 : 0)
+    if (bytes + size > MAX_BYTES) {
+      cut = true
+      break
     }
-  } finally {
-    rl.close()
-    stream.destroy()
+    raw.push(line)
+    bytes += size
   }
-
-  return { raw, count, cut, more, offset: opts.offset }
+  return { raw, count: all.length, cut, more: start + raw.length < all.length, offset: opts.offset }
 }

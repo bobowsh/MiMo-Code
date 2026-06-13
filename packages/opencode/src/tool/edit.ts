@@ -19,6 +19,9 @@ import { SessionCwd } from "./session-cwd"
 import { Snapshot } from "@/snapshot"
 import { assertWriteAllowed, askEditUnlessMemory } from "./external-directory"
 import { AppFileSystem } from "@mimo-ai/shared/filesystem"
+import { Config } from "@/config"
+import { ConfigEncoding } from "@/config/encoding"
+import * as Bom from "@/util/bom"
 
 function normalizeLineEndings(text: string): string {
   return text.replaceAll("\r\n", "\n")
@@ -59,6 +62,7 @@ export const EditTool = Tool.define(
     const afs = yield* AppFileSystem.Service
     const format = yield* Format.Service
     const bus = yield* Bus.Service
+    const config = yield* Config.Service
 
     return {
       description: DESCRIPTION,
@@ -81,6 +85,7 @@ export const EditTool = Tool.define(
           let diff = ""
           let contentOld = ""
           let contentNew = ""
+          let writeError: Bom.WriteEncodingError | null = null
           yield* lock(filePath).withPermits(1)(
             Effect.gen(function* () {
               if (params.oldString === "") {
@@ -91,7 +96,21 @@ export const EditTool = Tool.define(
                   patterns: [path.relative(Instance.worktree, filePath)],
                   diff,
                 })
-                yield* afs.writeWithDirs(filePath, params.newString)
+                const defaultEncoding = ConfigEncoding.getFileEncoding(filePath, (yield* config.get()).fileEncoding)
+                const desiredEncoding = Bom.normalizeEncoding(defaultEncoding)
+                yield* Bom.writeFileWithEncoding(afs, filePath, contentNew, {
+                  encoding: desiredEncoding,
+                  bom: false,
+                }).pipe(
+                  Effect.catch((e) => {
+                    if (e instanceof Bom.WriteEncodingError) {
+                      writeError = e
+                      return Effect.void
+                    }
+                    return Effect.die(e)
+                  }),
+                )
+                if (writeError) return
                 yield* format.file(filePath)
                 yield* bus.publish(File.Event.Edited, { file: filePath })
                 yield* bus.publish(FileWatcher.Event.Updated, {
@@ -104,7 +123,8 @@ export const EditTool = Tool.define(
               const info = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
               if (!info) throw new Error(`File ${filePath} not found`)
               if (info.type === "Directory") throw new Error(`Path is a directory, not a file: ${filePath}`)
-              contentOld = yield* afs.readFileString(filePath)
+              const source = yield* Bom.readFileWithEncoding(afs, filePath)
+              contentOld = source.text
 
               const ending = detectLineEnding(contentOld)
               const old = convertToLineEnding(normalizeLineEndings(params.oldString), ending)
@@ -125,14 +145,28 @@ export const EditTool = Tool.define(
                 diff,
               })
 
-              yield* afs.writeWithDirs(filePath, contentNew)
+              const desiredEncoding = Bom.normalizeEncoding(source.encoding)
+              yield* Bom.writeFileWithEncoding(afs, filePath, contentNew, {
+                encoding: desiredEncoding,
+                bom: source.bom,
+              }).pipe(
+                Effect.catch((e) => {
+                  if (e instanceof Bom.WriteEncodingError) {
+                    writeError = e
+                    return Effect.void
+                  }
+                  return Effect.die(e)
+                }),
+              )
+              if (writeError) return
               yield* format.file(filePath)
               yield* bus.publish(File.Event.Edited, { file: filePath })
               yield* bus.publish(FileWatcher.Event.Updated, {
                 file: filePath,
                 event: "change",
               })
-              contentNew = yield* afs.readFileString(filePath)
+              const updated = yield* Bom.readFileWithEncoding(afs, filePath)
+              contentNew = updated.text
               diff = trimDiff(
                 createTwoFilesPatch(
                   filePath,
@@ -143,6 +177,15 @@ export const EditTool = Tool.define(
               )
             }).pipe(Effect.orDie),
           )
+
+          if (writeError) {
+            const err = writeError as Bom.WriteEncodingError
+            return {
+              metadata: { diagnostics: {}, diff: "", filediff: { file: filePath, patch: "", additions: 0, deletions: 0 } },
+              title: path.relative(Instance.worktree, filePath),
+              output: `Failed to write file as ${err.encoding}: ${err.message}. Try changing the encoding.`,
+            }
+          }
 
           const filediff: Snapshot.FileDiff = {
             file: filePath,

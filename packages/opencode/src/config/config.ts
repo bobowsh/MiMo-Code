@@ -42,6 +42,7 @@ import { ConfigProvider } from "./provider"
 import { ConfigServer } from "./server"
 import { ConfigSkills } from "./skills"
 import { ConfigVariable } from "./variable"
+import { ConfigEncoding } from "./encoding"
 import { Npm } from "@/npm"
 
 const log = Log.create({ service: "config" })
@@ -112,6 +113,9 @@ const InfoSchema = Schema.Struct({
   snapshot: Schema.optional(Schema.Boolean).annotate({
     description:
       "Enable or disable snapshot tracking. When false, filesystem snapshots are not recorded and undoing or reverting will not undo/redo file changes. Defaults to true.",
+  }),
+  fileEncoding: Schema.optional(ConfigEncoding.FileEncodingInfo).annotate({
+    description: "文件编码配置：扩展名到编码的映射表和默认编码",
   }),
   // User-facing plugin config is stored as Specs; provenance gets attached later while configs are merged.
   plugin: Schema.optional(Schema.mutable(Schema.Array(ConfigPlugin.Spec))),

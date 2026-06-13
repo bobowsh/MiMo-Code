@@ -22,6 +22,7 @@ import { Effect, Stream } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 import * as BashInteractive from "./bash-interactive"
+import * as Bom from "@/util/bom"
 
 const MAX_METADATA_LENGTH = 30_000
 const DEFAULT_TIMEOUT = Flag.MIMOCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS || 2 * 60 * 1000
@@ -457,6 +458,8 @@ export const BashTool = Tool.define(
       let cut = false
       let expired = false
       let aborted = false
+      const rawChunks: Uint8Array[] = []
+      let totalBytes = 0
 
       yield* ctx.metadata({
         metadata: {
@@ -470,7 +473,10 @@ export const BashTool = Tool.define(
           const handle = yield* spawner.spawn(cmd(input.shell, input.name, input.command, input.cwd, input.env))
 
           yield* Effect.forkScoped(
-            Stream.runForEach(Stream.decodeText(handle.all), (chunk) => {
+            Stream.runForEach(handle.all, (rawChunk) => {
+              rawChunks.push(rawChunk)
+              totalBytes += rawChunk.length
+              const chunk = new TextDecoder("utf-8", { fatal: false }).decode(rawChunk)
               const size = Buffer.byteLength(chunk, "utf-8")
               list.push({ text: chunk, size })
               used += size
@@ -553,7 +559,10 @@ export const BashTool = Tool.define(
         )
       }
       if (aborted) meta.push("User aborted the command")
-      const raw = list.map((item) => item.text).join("")
+      const total = new Uint8Array(totalBytes)
+      let offset = 0
+      for (const c of rawChunks) { total.set(c, offset); offset += c.length }
+      const raw = total.length > 0 ? Bom.decodeWithEncoding(total) : list.map((item) => item.text).join("")
       const end = tail(raw, lines, bytes)
       if (end.cut) cut = true
       if (!file && end.cut) {

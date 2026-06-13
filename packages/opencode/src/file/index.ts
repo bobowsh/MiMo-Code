@@ -15,6 +15,7 @@ import { Instance } from "../project/instance"
 import { Log } from "../util"
 import { Protected } from "./protected"
 import { Ripgrep } from "./ripgrep"
+import * as Bom from "@/util/bom"
 
 export const Info = z
   .object({
@@ -553,8 +554,8 @@ export const layer = Layer.effect(
         }
       }
 
-      const content = yield* appFs.readFileString(full).pipe(
-        Effect.map((s) => s.trim()),
+      const content = yield* Bom.readFileWithEncoding(appFs, full).pipe(
+        Effect.map((r) => r.text.trim()),
         Effect.catch(() => Effect.succeed("")),
       )
 
