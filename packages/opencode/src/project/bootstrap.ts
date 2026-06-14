@@ -22,12 +22,16 @@ import { detectNetwork } from "@/util/network-detect"
 export const InstanceBootstrap = Effect.gen(function* () {
   Log.Default.info("bootstrapping", { directory: Instance.directory })
 
-  // 离线探测：如果不能联网，禁用所有默认插件安装，避免 npm install 卡住启动
+  // 离线探测：如果不能联网，禁用所有外网请求，避免卡住启动
   if (!Flag.MIMOCODE_DISABLE_DEFAULT_PLUGINS) {
     const online = yield* Effect.promise(() => detectNetwork())
     if (!online) {
-      Log.Default.info("network unavailable, disabling default plugins")
-      process.env.MIMOCODE_DISABLE_DEFAULT_PLUGINS = "1"
+      Log.Default.info("network unavailable, switching to offline mode")
+      process.env.MIMOCODE_DISABLE_DEFAULT_PLUGINS = "true"
+      process.env.MIMOCODE_DISABLE_MODELS_FETCH = "true"
+      process.env.MIMOCODE_DISABLE_AUTOUPDATE = "true"
+      process.env.MIMOCODE_DISABLE_LSP_DOWNLOAD = "true"
+      process.env.MIMOCODE_DISABLE_EXTERNAL_SKILLS = "true"
     }
   }
 
