@@ -140,7 +140,13 @@ export function create(tags?: Record<string, any>) {
       .map(([key, value]) => {
         const prefix = `${key}=`
         if (value instanceof Error) return prefix + formatError(value)
-        if (typeof value === "object") return prefix + JSON.stringify(value)
+        if (typeof value === "object") {
+          const serialized = JSON.stringify(value)
+          if (serialized.length > 2048) {
+            return prefix + serialized.slice(0, 2048) + `... (truncated, ${serialized.length} bytes)`
+          }
+          return prefix + serialized
+        }
         return prefix + value
       })
       .join(" ")

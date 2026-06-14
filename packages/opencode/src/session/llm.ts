@@ -555,7 +555,7 @@ const live: Layer.Layer<
             elapsedMs: Date.now() - streamStartTs,
           })
           l.error("stream error", {
-            error,
+            error: error instanceof Error ? error.message : String(error),
           })
         },
         async experimental_repairToolCall(failed) {

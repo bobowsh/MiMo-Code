@@ -155,6 +155,10 @@ CRITICAL CONSTRAINTS:
 
 8. After turn 2's Edits, your response is complete. Do not summarize what you wrote.
 
+9. CHINESE TEXT constraint: 检查点和记忆中的中文内容必须用短句+标点分隔写
+   （如 `**编译必须用生产环境**` 而非 `编译必须用生产环境`），
+   否则 FTS5 tokenizer 无法切词导致搜索不到。
+
 EDGE CASES:
 
 - If §1 already has a block-quoted user request that's still valid (user hasn't issued a new request since), keep it. Don't replace with a stale paraphrase.

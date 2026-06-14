@@ -53,6 +53,7 @@ const Parameters = z.object({
   oldString: z.string().describe("The text to replace"),
   newString: z.string().describe("The text to replace it with (must be different from oldString)"),
   replaceAll: z.boolean().optional().describe("Replace all occurrences of oldString (default false)"),
+  encoding: z.string().optional().describe("Encoding to write the file with, e.g. 'utf8', 'gbk', 'utf16le', 'utf16be', 'gb18030'. Auto-detected from BOM or file extension when not set."),
 })
 
 export const EditTool = Tool.define(
@@ -96,7 +97,7 @@ export const EditTool = Tool.define(
                   patterns: [path.relative(Instance.worktree, filePath)],
                   diff,
                 })
-                const defaultEncoding = ConfigEncoding.getFileEncoding(filePath, (yield* config.get()).fileEncoding)
+                const defaultEncoding = params.encoding ?? ConfigEncoding.getFileEncoding(filePath, (yield* config.get()).fileEncoding)
                 const desiredEncoding = Bom.normalizeEncoding(defaultEncoding)
                 yield* Bom.writeFileWithEncoding(afs, filePath, contentNew, {
                   encoding: desiredEncoding,
@@ -145,9 +146,9 @@ export const EditTool = Tool.define(
                 diff,
               })
 
-              const desiredEncoding = Bom.normalizeEncoding(source.encoding)
+              const writeEncoding = params.encoding ? Bom.normalizeEncoding(params.encoding) : Bom.normalizeEncoding(source.encoding)
               yield* Bom.writeFileWithEncoding(afs, filePath, contentNew, {
-                encoding: desiredEncoding,
+                encoding: writeEncoding,
                 bom: source.bom,
               }).pipe(
                 Effect.catch((e) => {
