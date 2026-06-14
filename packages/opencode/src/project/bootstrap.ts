@@ -16,9 +16,21 @@ import { Config } from "@/config"
 import { Metrics } from "@/metrics"
 import { Memory } from "@/memory"
 import { WriterService, BackfillService } from "@/history"
+import { Flag } from "@/flag/flag"
+import { detectNetwork } from "@/util/network-detect"
 
 export const InstanceBootstrap = Effect.gen(function* () {
   Log.Default.info("bootstrapping", { directory: Instance.directory })
+
+  // 离线探测：如果不能联网，禁用所有默认插件安装，避免 npm install 卡住启动
+  if (!Flag.MIMOCODE_DISABLE_DEFAULT_PLUGINS) {
+    const online = yield* Effect.promise(() => detectNetwork())
+    if (!online) {
+      Log.Default.info("network unavailable, disabling default plugins")
+      process.env.MIMOCODE_DISABLE_DEFAULT_PLUGINS = "1"
+    }
+  }
+
   // everything depends on config so eager load it for nice traces
   yield* Config.Service.use((svc) => svc.get())
   // Plugin can mutate config so it has to be initialized before anything else.
