@@ -246,7 +246,7 @@ function renderSectionBudgets(budgets: Record<string, number>): string {
     throw new Error("CHECKPOINT_SECTION_BUDGETS is empty — F43 substitution would produce an empty prompt block")
   }
   const cols = 3
-  const lines: string[] = ["Section budgets (~tokens):"]
+  const     lines: string[] = ["各章节预算（~token）："]
   for (let i = 0; i < entries.length; i += cols) {
     const row = entries
       .slice(i, i + cols)
@@ -300,7 +300,7 @@ function composeWriterPrompt(input: {
     PROMPT_CHECKPOINT_WRITER.replace("{{SECTION_BUDGETS}}", renderSectionBudgets(CHECKPOINT_SECTION_BUDGETS)),
     "</system-reminder>",
     "",
-    `Write the next checkpoint for this session.`,
+    `为当前会话写入下一次检查点。`,
     "",
     input.rangeDesc,
     "",

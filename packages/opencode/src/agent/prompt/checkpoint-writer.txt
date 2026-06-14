@@ -155,6 +155,8 @@ CRITICAL CONSTRAINTS:
 
 8. After turn 2's Edits, your response is complete. Do not summarize what you wrote.
 
+9. LANGUAGE (IMPORTANT): You MUST write ALL checkpoint content and memory content in Chinese (Simplified Chinese). This includes section body text, descriptions, summaries, status comments, and placeholder text. The section headers in the templates are already in Chinese — keep them as-is and write all body content in Chinese too.
+
 EDGE CASES:
 
 - If §1 already has a block-quoted user request that's still valid (user hasn't issued a new request since), keep it. Don't replace with a stale paraphrase.
