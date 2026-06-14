@@ -36,6 +36,13 @@ export type Logger = {
     stop(): void
     [Symbol.dispose](): void
   }
+  timeDebug(
+    message: string,
+    extra?: Record<string, any>,
+  ): {
+    stop(): void
+    [Symbol.dispose](): void
+  }
 }
 
 const loggers = new Map<string, Logger>()
@@ -175,6 +182,23 @@ export function create(tags?: Record<string, any>) {
       result.info(message, { status: "started", ...extra })
       function stop() {
         result.info(message, {
+          status: "completed",
+          duration: Date.now() - now,
+          ...extra,
+        })
+      }
+      return {
+        stop,
+        [Symbol.dispose]() {
+          stop()
+        },
+      }
+    },
+    timeDebug(message: string, extra?: Record<string, any>) {
+      const now = Date.now()
+      result.debug(message, { status: "started", ...extra })
+      function stop() {
+        result.debug(message, {
           status: "completed",
           duration: Date.now() - now,
           ...extra,

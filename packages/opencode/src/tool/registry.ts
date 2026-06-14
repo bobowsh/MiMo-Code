@@ -338,7 +338,7 @@ export const layer = Layer.effect(
       return yield* Effect.forEach(
         filtered,
         Effect.fnUntraced(function* (tool: Tool.Def) {
-          using _ = log.time(tool.id)
+          using _ = log.timeDebug(tool.id)
           const output = {
             description: tool.description,
             parameters: tool.parameters,
