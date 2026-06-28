@@ -103,29 +103,29 @@ export const layer = Layer.effect(
     }
 
     function subscribe<D extends BusEvent.Definition>(def: D): Stream.Stream<Payload<D>> {
-      log.info("subscribing", { type: def.type })
+      log.debug("subscribing", { type: def.type })
       return Stream.unwrap(
         Effect.gen(function* () {
           const s = yield* InstanceState.get(state)
           const ps = yield* getOrCreate(s, def)
           return Stream.fromPubSub(ps)
         }),
-      ).pipe(Stream.ensuring(Effect.sync(() => log.info("unsubscribing", { type: def.type }))))
+      ).pipe(Stream.ensuring(Effect.sync(() => log.debug("unsubscribing", { type: def.type }))))
     }
 
     function subscribeAll(): Stream.Stream<Payload> {
-      log.info("subscribing", { type: "*" })
+      log.debug("subscribing", { type: "*" })
       return Stream.unwrap(
         Effect.gen(function* () {
           const s = yield* InstanceState.get(state)
           return Stream.fromPubSub(s.wildcard)
         }),
-      ).pipe(Stream.ensuring(Effect.sync(() => log.info("unsubscribing", { type: "*" }))))
+      ).pipe(Stream.ensuring(Effect.sync(() => log.debug("unsubscribing", { type: "*" }))))
     }
 
     function on<T>(pubsub: PubSub.PubSub<T>, type: string, callback: (event: T) => unknown) {
       return Effect.gen(function* () {
-        log.info("subscribing", { type })
+        log.debug("subscribing", { type })
         const bridge = yield* EffectBridge.make()
         const scope = yield* Scope.make()
         const subscription = yield* Scope.provide(scope)(PubSub.subscribe(pubsub))
@@ -145,7 +145,7 @@ export const layer = Layer.effect(
         )
 
         return () => {
-          log.info("unsubscribing", { type })
+          log.debug("unsubscribing", { type })
           bridge.fork(Scope.close(scope, Exit.void))
         }
       })

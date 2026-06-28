@@ -166,7 +166,7 @@ const targets = singleFlag
     })
   : allTargets
 
-await $`rm -rf dist`
+try { await $`rm -rf dist` } catch { console.log("rm dist skipped (device busy), will overwrite") }
 
 const extDir = path.join(dir, "src", "ext")
 let stagedExt = false
@@ -234,7 +234,7 @@ for (const item of targets) {
     conditions: ["browser"],
     tsconfig: "./tsconfig.json",
     plugins: [plugin],
-    external: ["node-gyp"],
+    external: ["bun-pty", "node-gyp"],
     format: "esm",
     minify: true,
     splitting: true,

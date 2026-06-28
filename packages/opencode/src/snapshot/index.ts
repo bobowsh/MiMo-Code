@@ -33,6 +33,9 @@ export type FileDiff = z.infer<typeof FileDiff>
 const log = Log.create({ service: "snapshot" })
 const prune = "7.days"
 const limit = 2 * 1024 * 1024
+// Skip snapshot when the worktree has more than this many candidate files.
+// Prevents hangs on large directories like the user's home directory.
+const MAX_SNAPSHOT_FILES = 10_000
 const core = ["-c", "core.longpaths=true", "-c", "core.symlinks=true"]
 const cfg = ["-c", "core.autocrlf=false", ...core]
 const quote = [...cfg, "-c", "core.quotepath=false"]
@@ -234,6 +237,11 @@ export const layer: Layer.Layer<
           const untracked = other.text.split("\0").filter(Boolean)
           const all = Array.from(new Set([...tracked, ...untracked]))
           if (!all.length) return
+
+          if (all.length > MAX_SNAPSHOT_FILES) {
+            log.warn("skipping snapshot: worktree too large", { count: all.length, worktree: state.worktree })
+            return
+          }
 
           // Resolve source-repo ignore rules against the exact candidate set.
           // --no-index keeps this pattern-based even when a path is already tracked.

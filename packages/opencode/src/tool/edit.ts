@@ -20,6 +20,9 @@ import { Snapshot } from "@/snapshot"
 import { assertWriteAllowed, askEditUnlessMemory } from "./external-directory"
 import { assertFileRead } from "./read-state"
 import { AppFileSystem } from "@mimo-ai/shared/filesystem"
+import { Config } from "@/config"
+import { ConfigEncoding } from "@/config/encoding"
+import * as Bom from "@/util/bom"
 
 function normalizeLineEndings(text: string): string {
   return text.replaceAll("\r\n", "\n")
@@ -51,6 +54,7 @@ const Parameters = z.object({
   old_string: z.string().describe("The text to replace"),
   new_string: z.string().describe("The text to replace it with (must be different from old_string)"),
   replace_all: z.boolean().optional().describe("Replace all occurrences of old_string (default false)"),
+  encoding: z.string().optional().describe("Encoding to write the file with, e.g. 'utf8', 'gbk', 'utf16le', 'utf16be', 'gb18030'. Auto-detected from BOM or file extension when not set."),
 })
 
 export const EditTool = Tool.define(
@@ -60,6 +64,7 @@ export const EditTool = Tool.define(
     const afs = yield* AppFileSystem.Service
     const format = yield* Format.Service
     const bus = yield* Bus.Service
+    const config = yield* Config.Service
 
     return {
       description: DESCRIPTION,
@@ -99,7 +104,22 @@ export const EditTool = Tool.define(
                   patterns: [path.relative(Instance.worktree, filePath)],
                   diff,
                 })
-                yield* afs.writeWithDirs(filePath, params.new_string)
+                const defaultEncoding = params.encoding ?? ConfigEncoding.getFileEncoding(filePath, (yield* config.get()).fileEncoding)
+                const desiredEncoding = Bom.normalizeEncoding(defaultEncoding)
+                let writeError: Bom.WriteEncodingError | null = null
+                yield* Bom.writeFileWithEncoding(afs, filePath, params.new_string, {
+                  encoding: desiredEncoding,
+                  bom: false,
+                }).pipe(
+                  Effect.catch((e) => {
+                    if (e instanceof Bom.WriteEncodingError) {
+                      writeError = e
+                      return Effect.void
+                    }
+                    return Effect.die(e)
+                  }),
+                )
+                if (writeError) return
                 yield* format.file(filePath)
                 yield* bus.publish(File.Event.Edited, { file: filePath })
                 yield* bus.publish(FileWatcher.Event.Updated, {
@@ -112,7 +132,8 @@ export const EditTool = Tool.define(
               const info = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
               if (!info) throw new Error(`File ${filePath} not found`)
               if (info.type === "Directory") throw new Error(`Path is a directory, not a file: ${filePath}`)
-              contentOld = yield* afs.readFileString(filePath)
+              const source = yield* Bom.readFileWithEncoding(afs, filePath)
+              contentOld = source.text
 
               const ending = detectLineEnding(contentOld)
               const old = convertToLineEnding(normalizeLineEndings(params.old_string), ending)
@@ -133,7 +154,11 @@ export const EditTool = Tool.define(
                 diff,
               })
 
-              yield* afs.writeWithDirs(filePath, contentNew)
+              const writeEncoding = params.encoding ? Bom.normalizeEncoding(params.encoding) : Bom.normalizeEncoding(source.encoding)
+              yield* Bom.writeFileWithEncoding(afs, filePath, contentNew, {
+                encoding: writeEncoding,
+                bom: source.bom,
+              })
               yield* format.file(filePath)
               yield* bus.publish(File.Event.Edited, { file: filePath })
               yield* bus.publish(FileWatcher.Event.Updated, {

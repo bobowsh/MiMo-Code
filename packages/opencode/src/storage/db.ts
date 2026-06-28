@@ -126,6 +126,12 @@ const ctx = LocalContext.create<{
   effects: (() => void | Promise<void>)[]
 }>("database")
 
+export function prepare(sql: string) {
+  const client = Client().$client
+  if (typeof (client as any).query === "function") return (client as any).query(sql)
+  return (client as any).prepare(sql)
+}
+
 export function use<T>(callback: (trx: TxOrDb) => T): T {
   try {
     return callback(ctx.use().tx)

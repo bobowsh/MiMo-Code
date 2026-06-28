@@ -5,6 +5,7 @@ import { SessionID, MessageID, PartID } from "./schema"
 import { MessageV2 } from "./message-v2"
 import { classifyAssistantStep } from "./classify"
 import { Log } from "../util"
+import * as Bom from "@/util/bom"
 import { SessionRevert } from "./revert"
 import * as Session from "./session"
 import { Agent } from "../agent/agent"
@@ -1314,15 +1315,20 @@ NOTE: At any point in time through this workflow you should feel free to ask the
 
       const exit = yield* Effect.gen(function* () {
         const handle = yield* spawner.spawn(cmd)
-        yield* Stream.runForEach(Stream.decodeText(handle.all), (chunk) =>
-          Effect.sync(() => {
-            output += chunk
-            if (part.state.status === "running") {
-              part.state.metadata = { output, description: "" }
-              void run.fork(sessions.updatePart(part))
-            }
-          }),
+        const allBytes = yield* Stream.runCollect(handle.all)
+        const total = new Uint8Array(
+          allBytes.reduce((acc: number, chunk: Uint8Array) => acc + chunk.length, 0),
         )
+        let _offset = 0
+        for (const chunk of allBytes) {
+          total.set(chunk, _offset)
+          _offset += chunk.length
+        }
+        output = Bom.decodeWithEncoding(total)
+        if (part.state.status === "running") {
+          part.state.metadata = { output, description: "" }
+          void run.fork(sessions.updatePart(part))
+        }
         yield* handle.exitCode
       }).pipe(
         Effect.scoped,

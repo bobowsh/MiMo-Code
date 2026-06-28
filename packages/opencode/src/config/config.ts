@@ -3,7 +3,6 @@ import path from "path"
 import { pathToFileURL } from "url"
 import os from "os"
 import z from "zod"
-import { mergeDeep, pipe } from "remeda"
 import { Global } from "../global"
 import fsNode from "fs/promises"
 import { NamedError } from "@mimo-ai/shared/util/error"
@@ -43,13 +42,30 @@ import { ConfigProvider } from "./provider"
 import { ConfigServer } from "./server"
 import { ConfigSkills } from "./skills"
 import { ConfigVariable } from "./variable"
+import { ConfigEncoding } from "./encoding"
 import { Npm } from "@/npm"
 
 const log = Log.create({ service: "config" })
 
+// Deep merge helper — replaces remeda's mergeDeep to avoid broken chunk imports
+function mergeDeep<T>(target: T, source: unknown): T {
+  if (Array.isArray(target) && Array.isArray(source)) return [...target, ...source] as unknown as T
+  if (isRecord(target) && isRecord(source)) {
+    const result = { ...target }
+    for (const key of Object.keys(source)) {
+      (result as Record<string, unknown>)[key] = mergeDeep(
+        (target as unknown as Record<string, unknown>)[key],
+        source[key],
+      )
+    }
+    return result as unknown as T
+  }
+  return source !== undefined ? (source as unknown as T) : target
+}
+
 // Custom merge function that concatenates array fields instead of replacing them
 function mergeConfigConcatArrays(target: Info, source: Info): Info {
-  const merged = mergeDeep(target, source)
+  const merged = mergeDeep(target, source) as Info
   if (target.instructions && source.instructions) {
     merged.instructions = Array.from(new Set([...target.instructions, ...source.instructions]))
   }
@@ -114,6 +130,9 @@ const InfoSchema = Schema.Struct({
   snapshot: Schema.optional(Schema.Boolean).annotate({
     description:
       "Enable or disable snapshot tracking. When false, filesystem snapshots are not recorded and undoing or reverting will not undo/redo file changes. Defaults to true.",
+  }),
+  fileEncoding: Schema.optional(ConfigEncoding.FileEncodingInfo).annotate({
+    description: "File encoding config: mapping from file extensions to encodings and default encoding",
   }),
   // User-facing plugin config is stored as Specs; provenance gets attached later while configs are merged.
   plugin: Schema.optional(Schema.mutable(Schema.Array(ConfigPlugin.Spec))),
@@ -572,12 +591,10 @@ export const layer = Layer.effect(
     })
 
     const loadGlobal = Effect.fnUntraced(function* () {
-      let result: Info = pipe(
-        {},
-        mergeDeep(yield* loadFile(path.join(Global.Path.config, "config.json"))),
-        mergeDeep(yield* loadFile(path.join(Global.Path.config, "mimocode.json"))),
-        mergeDeep(yield* loadFile(path.join(Global.Path.config, "mimocode.jsonc"))),
-      )
+      let result: Info = {}
+      result = mergeDeep(result, yield* loadFile(path.join(Global.Path.config, "config.json"))) as Info
+      result = mergeDeep(result, yield* loadFile(path.join(Global.Path.config, "mimocode.json"))) as Info
+      result = mergeDeep(result, yield* loadFile(path.join(Global.Path.config, "mimocode.jsonc"))) as Info
 
       const legacy = path.join(Global.Path.config, "config")
       if (existsSync(legacy)) {
@@ -780,7 +797,7 @@ export const layer = Layer.effect(
 
         for (const dir of directories) {
           if (dir.endsWith(".mimocode") || dir === Flag.MIMOCODE_CONFIG_DIR) {
-            for (const file of ["mimocode.json", "mimocode.jsonc"]) {
+            for (const file of ["mimocode.json", "mimocode.jsonc", "opencode.json", "opencode.jsonc"]) {
               const source = path.join(dir, file)
               log.debug(`loading config from ${source}`)
               yield* merge(source, yield* loadFile(source))
@@ -792,7 +809,8 @@ export const layer = Layer.effect(
 
           yield* ensureGitignore(dir).pipe(Effect.orDie)
 
-          const dep = yield* npmSvc
+          if (!Flag.MIMOCODE_DISABLE_DEFAULT_PLUGINS) {
+            const dep = yield* npmSvc
             .install(dir, {
               add: [
                 {
@@ -813,7 +831,8 @@ export const layer = Layer.effect(
               Effect.asVoid,
               Effect.forkDetach,
             )
-          deps.push(dep)
+            deps.push(dep)
+          }
 
           result.command = mergeDeep(result.command ?? {}, yield* Effect.promise(() => ConfigCommand.load(dir)))
           result.agent = mergeDeep(result.agent ?? {}, yield* Effect.promise(() => ConfigAgent.load(dir)))

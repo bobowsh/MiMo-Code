@@ -128,23 +128,51 @@ const fetchApi = async () => {
 }
 
 export const Data = lazy(async () => {
-  const result = await Filesystem.readJson(Flag.MIMOCODE_MODELS_PATH ?? filepath).catch(() => {})
-  if (result) return result
+  const customPath = Flag.MIMOCODE_MODELS_PATH
+  const cachePath = customPath ?? filepath
+  log.info("loading models data", { customPath: customPath ?? "(not set)", cachePath, source: url() })
+
+  const result = await Filesystem.readJson(cachePath).catch(() => {})
+  if (result) {
+    const providerCount = Object.keys(result).length
+    log.info("models loaded from cache file", { path: cachePath, providerCount })
+    return result
+  }
+
   // @ts-ignore
   const snapshot = await import("./models-snapshot.js")
     .then((m) => m.snapshot as Record<string, unknown>)
     .catch(() => undefined)
-  if (snapshot) return snapshot
-  if (Flag.MIMOCODE_DISABLE_MODELS_FETCH) return {}
+  if (snapshot) {
+    const providerCount = Object.keys(snapshot).length
+    log.info("models loaded from built-in snapshot", { providerCount, source: "models-snapshot.js" })
+    return snapshot
+  }
+
+  if (Flag.MIMOCODE_DISABLE_MODELS_FETCH) {
+    log.info("models fetch disabled via MIMOCODE_DISABLE_MODELS_FETCH, returning empty")
+    return {}
+  }
+
   return Flock.withLock(`models-dev:${filepath}`, async () => {
-    const result = await Filesystem.readJson(Flag.MIMOCODE_MODELS_PATH ?? filepath).catch(() => {})
-    if (result) return result
+    const result = await Filesystem.readJson(cachePath).catch(() => {})
+    if (result) {
+      log.info("models loaded from cache file (inside lock)", { path: cachePath, providerCount: Object.keys(result).length })
+      return result
+    }
+
+    log.info("fetching models from remote", { url: `${url()}/api.json` })
     const result2 = await fetchApi()
     if (result2.ok) {
       await Filesystem.write(filepath, result2.text).catch((e) => {
         log.error("Failed to write models cache", { error: e })
       })
+      const parsed = JSON.parse(result2.text)
+      log.info("models loaded from remote fetch", { providerCount: Object.keys(parsed).length })
+      return parsed
     }
+
+    log.warn("remote fetch failed, returning empty", { status: result2.ok ? "ok" : "failed" })
     return JSON.parse(result2.text)
   })
 })

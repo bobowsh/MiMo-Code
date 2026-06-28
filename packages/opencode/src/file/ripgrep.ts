@@ -294,6 +294,10 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
           const system = yield* Effect.sync(() => which(process.platform === "win32" ? "rg.exe" : "rg"))
           if (system && (yield* fs.isFile(system).pipe(Effect.orDie))) return system
 
+          const exeDir = path.dirname(process.execPath)
+          const local = path.join(exeDir, `rg${process.platform === "win32" ? ".exe" : ""}`)
+          if (yield* fs.isFile(local).pipe(Effect.orDie)) return local
+
           const target = path.join(Global.Path.bin, `rg${process.platform === "win32" ? ".exe" : ""}`)
           if (yield* fs.isFile(target).pipe(Effect.orDie)) return target
 
