@@ -181,6 +181,18 @@ const cli = yargs(args)
         Log.Default.warn("claude-import failed", { e: errorMessage(e) })
       }
     }
+
+    // Clean up stale .old_* files left by Windows in-place upgrades
+    if (process.platform === "win32") {
+      try {
+        const binDir = path.dirname(process.execPath)
+        for (const entry of readdirSync(binDir)) {
+          if (entry.startsWith("mimo.exe.old_")) {
+            try { unlinkSync(path.join(binDir, entry)) } catch {}
+          }
+        }
+      } catch {}
+    }
   })
   .usage("")
   .completion("completion", "generate shell completion script")
