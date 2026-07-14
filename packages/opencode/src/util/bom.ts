@@ -96,6 +96,13 @@ export function decodeWithEncoding(buffer: Uint8Array): string {
   return iconv.decode(Buffer.from(buffer), encoding, { stripBOM: true })
 }
 
+export function decodeWithSpecificEncoding(buffer: Uint8Array, encoding: SupportedEncoding): string {
+  if (encoding === "utf8") {
+    return new TextDecoder("utf-8", { ignoreBOM: true }).decode(buffer)
+  }
+  return iconv.decode(Buffer.from(buffer), encoding, { stripBOM: true })
+}
+
 type TryDecodeResult = { ok: true; text: string } | { ok: false; reason: "decode-failed"; message: string }
 
 function tryDecode(buffer: Uint8Array, encoding: SupportedEncoding): TryDecodeResult {
