@@ -1691,7 +1691,9 @@ const layer: Layer.Layer<
       if (cfg.small_model) {
         const parsed = parseModel(cfg.small_model)
         return yield* getModel(parsed.providerID, parsed.modelID).pipe(
-          Effect.catchTag("ProviderModelNotFoundError", () => Effect.succeed(undefined)),
+          Effect.catch((e: unknown) =>
+            e instanceof ModelNotFoundError ? Effect.succeed(undefined) : Effect.fail(e as never),
+          ),
         )
       }
 
