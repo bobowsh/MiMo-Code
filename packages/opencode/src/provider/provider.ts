@@ -1690,12 +1690,18 @@ const layer: Layer.Layer<
       // Explicit small_model literal wins (back-compat).
       if (cfg.small_model) {
         const parsed = parseModel(cfg.small_model)
-        return yield* getModel(parsed.providerID, parsed.modelID)
+        return yield* getModel(parsed.providerID, parsed.modelID).pipe(
+          Effect.catchTag("ProviderModelNotFoundError", () => Effect.succeed(undefined)),
+        )
       }
 
-      // Otherwise route through the `lite` tier: configured lite group
-      // (provider-aware) → else the built-in tier fallback to defaultModel().
-      return yield* resolveModelRef("lite", providerID)
+      // Route through the `lite` tier if a group is configured.
+      const group = cfg.model_groups?.["lite"]
+      if (group) return yield* resolveModelRef("lite", providerID)
+
+      // No small model configured — return undefined so the caller falls back
+      // to the current main model (matching upstream opencode behavior).
+      return undefined
     })
 
     const getVisionModel = Effect.fn("Provider.getVisionModel")(function* () {
